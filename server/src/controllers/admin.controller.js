@@ -1,5 +1,6 @@
 import { pool } from '../config/db.js';
 import { asyncHandler, HttpError, isValidUuid } from '../utils/validators.js';
+import { getVerificationProgress } from '../services/report.service.js';
 import { notifyIssueParticipants, notifyRegionAdmins } from '../services/notification.service.js';
 import { notifyRegionCitizens, notifyRegionAuthorities } from '../services/email.service.js';
 import { ISSUE_STATUSES } from '../utils/constants.js';
@@ -139,9 +140,9 @@ export const getAdminIssueDetails = asyncHandler(async (req, res) => {
   if (nodeRes.rows.length === 0) throw new HttpError(404, 'Issue not found in your jurisdiction.');
   const node = nodeRes.rows[0];
 
-  const [reports, comments] = await Promise.all([
+  const [reports, comments, verificationProgress] = await Promise.all([
     pool.query(
-      `SELECT action_type, image_url, proof_images, created_at FROM issue_reports
+      `SELECT action_type, image_url, proof_images, verification_cycle, created_at FROM issue_reports
        WHERE issue_node_id = $1 ORDER BY created_at ASC`,
       [id],
     ),
@@ -150,9 +151,10 @@ export const getAdminIssueDetails = asyncHandler(async (req, res) => {
        WHERE issue_node_id = $1 ORDER BY created_at ASC LIMIT 200`,
       [id],
     ),
+    getVerificationProgress(pool, id),
   ]);
 
-  res.status(200).json({ ...node, history: reports.rows, comments: comments.rows });
+  res.status(200).json({ ...node, verificationProgress, history: reports.rows, comments: comments.rows });
 });
 
 // ---------------------------------------------------------------------------
@@ -202,7 +204,7 @@ export const markIssueNotFound = asyncHandler(async (req, res) => {
       'ISSUE_CONTESTED',
       'Issue invalidated',
       `"${node.title}" was marked "not found" and moved to the 48-hour reverse-consensus window.`,
-      `/admin/issues/${node.id}`,
+      `/admin/issue/${node.id}`,
     );
 
     await client.query('COMMIT');
@@ -227,4 +229,102 @@ export const markIssueNotFound = asyncHandler(async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Super Admin governance — region hierarchy & account moderation
+// ---------------------------------------------------------------------------
+
+export const getSuperRegions = asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.name, r.type, r.parent_region_id, p.name AS parent_name, r.created_at,
+            (SELECT COUNT(*) FROM users u WHERE u.region_id = r.id)::int AS user_count,
+            (SELECT COUNT(*) FROM issue_nodes n WHERE n.region_id = r.id)::int AS issue_count
+     FROM regions r
+     LEFT JOIN regions p ON p.id = r.parent_region_id
+     ORDER BY r.type ASC, r.name ASC`,
+  );
+  res.status(200).json({ items: rows });
+});
+
+export const updateRegionParent = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { parentRegionId } = req.body || {};
+  if (!isValidUuid(id)) throw new HttpError(400, 'Invalid region id.');
+  if (parentRegionId && !isValidUuid(parentRegionId)) throw new HttpError(400, 'Invalid parent region id.');
+  if (parentRegionId && String(parentRegionId) === String(id)) {
+    throw new HttpError(400, 'A region cannot be its own parent.');
+  }
+
+  if (parentRegionId) {
+    const cycleCheck = await pool.query(
+      `WITH RECURSIVE Ancestors AS (
+         SELECT id, parent_region_id FROM regions WHERE id = $1
+         UNION ALL
+         SELECT r.id, r.parent_region_id FROM regions r INNER JOIN Ancestors a ON r.id = a.parent_region_id
+       )
+       SELECT EXISTS (SELECT 1 FROM Ancestors WHERE id = $2) AS creates_cycle,
+              EXISTS (SELECT 1 FROM regions WHERE id = $1) AS parent_exists`,
+      [parentRegionId, id],
+    );
+    if (!cycleCheck.rows[0]?.parent_exists) throw new HttpError(404, 'Parent region not found.');
+    if (cycleCheck.rows[0]?.creates_cycle) {
+      throw new HttpError(400, 'Cannot create a circular region hierarchy.');
+    }
+  }
+
+  const { rows } = await pool.query(
+    'UPDATE regions SET parent_region_id = $1 WHERE id = $2 RETURNING id, name, parent_region_id',
+    [parentRegionId || null, id],
+  );
+  if (rows.length === 0) throw new HttpError(404, 'Region not found.');
+  res.status(200).json({ message: 'Region hierarchy updated.', region: rows[0] });
+});
+
+export const getSuperUsers = asyncHandler(async (req, res) => {
+  const { role, status } = req.query;
+  const params = [];
+  const clauses = [];
+
+  if (role && ['USER', 'ADMIN', 'SUPER_ADMIN'].includes(String(role))) {
+    params.push(String(role));
+    clauses.push(`u.role = $${params.length}`);
+  }
+  if (status && ['PENDING', 'ACTIVE', 'SUSPENDED'].includes(String(status))) {
+    params.push(String(status));
+    clauses.push(`u.status = $${params.length}`);
+  }
+
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { rows } = await pool.query(
+    `SELECT u.id, u.name, u.role, u.status, u.region_id, r.name AS region_name, u.created_at
+     FROM users u
+     LEFT JOIN regions r ON r.id = u.region_id
+     ${where}
+     ORDER BY u.created_at DESC
+     LIMIT 200`,
+    params,
+  );
+  res.status(200).json({ items: rows });
+});
+
+export const updateUserStatus = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body || {};
+  if (!isValidUuid(id)) throw new HttpError(400, 'Invalid user id.');
+  if (!['ACTIVE', 'SUSPENDED'].includes(status)) {
+    throw new HttpError(400, 'Status must be ACTIVE or SUSPENDED.');
+  }
+  if (String(id) === String(req.user.id)) {
+    throw new HttpError(400, 'You cannot change your own account status.');
+  }
+
+  const targetRes = await pool.query('SELECT id, role FROM users WHERE id = $1', [id]);
+  if (targetRes.rows.length === 0) throw new HttpError(404, 'User not found.');
+  if (targetRes.rows[0].role === 'SUPER_ADMIN') {
+    throw new HttpError(403, 'Cannot modify another Super Admin account.');
+  }
+
+  await pool.query('UPDATE users SET status = $1 WHERE id = $2', [status, id]);
+  res.status(200).json({ message: `Account marked as ${status}.`, status });
 });

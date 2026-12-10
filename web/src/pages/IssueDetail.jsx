@@ -13,6 +13,8 @@ import {
   Pencil,
   Trash2,
   Send,
+  Clock,
+  MapPin,
 } from 'lucide-react';
 import { apiClient } from '../lib/axios';
 import { CategoryBadge, StatusBadge } from '../components/ui/Badge';
@@ -21,6 +23,8 @@ import Card from '../components/ui/Card';
 import Modal from '../components/ui/Modal';
 import ImagePicker from '../components/ImagePicker';
 import EvidenceCapture from '../components/EvidenceCapture';
+import ProofGallery from '../components/ProofGallery';
+import Turnstile from '../components/Turnstile';
 import MapView from '../components/MapView';
 import { Textarea } from '../components/ui/Field';
 import { LoadingState, ErrorState } from '../components/ui/Feedback';
@@ -41,6 +45,16 @@ const ACTION_ICONS = {
   STILL_EXISTS: RotateCcw,
 };
 
+function formatCountdown(contestedAt) {
+  if (!contestedAt) return null;
+  const deadline = new Date(contestedAt).getTime() + 48 * 3600 * 1000;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return 'Appeal window closed (pending auto-archive)';
+  const hours = Math.floor(remaining / 3600000);
+  const mins = Math.floor((remaining % 3600000) / 60000);
+  return `${hours}h ${mins}m left to appeal before auto-archive`;
+}
+
 export default function IssueDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -56,9 +70,11 @@ export default function IssueDetail() {
   const [actionFile, setActionFile] = useState(null);
   const [appealOpen, setAppealOpen] = useState(false);
   const [appealEvidence, setAppealEvidence] = useState({ files: [], location: null, source: null });
+  const [appealTurnstileToken, setAppealTurnstileToken] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [editDesc, setEditDesc] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+
   const appealCoords = appealEvidence.location || liveCoords;
   const canTuneAppealLocation = appealEvidence.source === 'UPLOAD';
 
@@ -76,7 +92,10 @@ export default function IssueDetail() {
   }, [id, liveCoords.lat, liveCoords.lng]);
 
   useEffect(() => {
-    reload();
+    const timer = setTimeout(() => {
+      reload();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [reload]);
 
   const toggleLike = async () => {
@@ -132,7 +151,15 @@ export default function IssueDetail() {
   };
 
   const submitAppeal = async () => {
-    if (appealEvidence.files.length < 2 || !appealEvidence.source || appealCoords.lat == null || appealCoords.lng == null) return;
+    if (
+      appealEvidence.files.length < 2 ||
+      !appealEvidence.source ||
+      appealCoords.lat == null ||
+      appealCoords.lng == null ||
+      !appealTurnstileToken
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       const fd = new FormData();
@@ -140,6 +167,7 @@ export default function IssueDetail() {
       fd.append('lat', String(appealCoords.lat));
       fd.append('lng', String(appealCoords.lng));
       fd.append('locationSource', appealEvidence.source);
+      fd.append('turnstileToken', appealTurnstileToken);
       await apiClient.post(`/reports/${id}/appeal`, fd);
       setAppealOpen(false);
       setAppealEvidence({ files: [], location: null, source: null });
@@ -188,6 +216,12 @@ export default function IssueDetail() {
   const p = data?.permissions || {};
   const open = ['ACTIVE', 'NEEDS_VERIFICATION', 'CONTESTED'].includes(data?.status);
   const verificationOpen = data?.status === 'NEEDS_VERIFICATION' && p.canVerify;
+  const vp = data?.verificationProgress;
+  const myActions = data?.myActions || [];
+  const hasVotedConfirm = myActions.includes('CONFIRM_FIXED');
+  const hasVotedOppose = myActions.includes('STILL_EXISTS');
+  const hasFlaggedSpam = myActions.includes('FLAG_SPAM');
+  const contestedCountdown = data?.status === 'CONTESTED' ? formatCountdown(data?.contested_at) : null;
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -208,15 +242,18 @@ export default function IssueDetail() {
         {/* Main column */}
         <div className="space-y-4 lg:col-span-2">
           <Card className="overflow-hidden">
-            {data?.imageUrl && (
-              <img src={data.imageUrl} alt={data.title} className="max-h-[420px] w-full object-cover" />
-            )}
+            <ProofGallery primaryUrl={data?.imageUrl} proofImages={data?.proofImages} alt={data?.title} />
             <div className="p-5 sm:p-6">
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <CategoryBadge category={data?.category} />
                 <StatusBadge status={data?.status} />
+                {data?.ai_unverified && (
+                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30">
+                    Manual entry
+                  </span>
+                )}
               </div>
-              <h1 className="text-xl font-extrabold tracking-tight text-gray-900 dark:text-white sm:text-2xl">
+              <h1 className="text-xl font-extrabold tracking-tight text-gray-900 sm:text-2xl dark:text-white">
                 {data?.title}
               </h1>
               {data?.description && (
@@ -281,6 +318,9 @@ export default function IssueDetail() {
             <div className="space-y-4">
               {data?.history?.map((h, i) => {
                 const Icon = ACTION_ICONS[h.action_type] || Flame;
+                const thumbs = Array.from(
+                  new Set([...(Array.isArray(h.proof_images) ? h.proof_images : []), h.image_url].filter(Boolean)),
+                );
                 return (
                   <div key={i} className="flex items-start gap-3">
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-slate-800 dark:text-gray-400">
@@ -291,13 +331,18 @@ export default function IssueDetail() {
                         {ACTION_LABELS[h.action_type] || h.action_type}
                       </p>
                       <p className="text-xs text-gray-400 dark:text-gray-500">{formatDateTime(h.created_at)}</p>
-                      {h.image_url && (
-                        <img
-                          src={h.image_url}
-                          alt=""
-                          loading="lazy"
-                          className="mt-2 h-20 w-20 rounded-xl object-cover ring-1 ring-gray-200 dark:ring-slate-700"
-                        />
+                      {thumbs.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {thumbs.map((url) => (
+                            <img
+                              key={url}
+                              src={url}
+                              alt=""
+                              loading="lazy"
+                              className="h-20 w-20 rounded-xl object-cover ring-1 ring-gray-200 dark:ring-slate-700"
+                            />
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -309,6 +354,56 @@ export default function IssueDetail() {
 
         {/* Side column */}
         <div className="space-y-4">
+          {data?.status === 'NEEDS_VERIFICATION' && vp && (
+            <Card className="p-5">
+              <h2 className="mb-2 text-sm font-bold text-gray-900 dark:text-white">Verification consensus</h2>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Cycle #{vp.verificationCycle} · Quorum requires {vp.quorum} local citizen vote
+                {vp.quorum === 1 ? '' : 's'} ({vp.eligibleCitizens} active in region).
+              </p>
+              <div className="mt-3 space-y-2 text-xs font-semibold">
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                  <span>Confirmed fixed</span>
+                  <span>
+                    {vp.confirmCount} / {vp.quorum}
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all"
+                    style={{ width: `${Math.min(100, (vp.confirmCount / vp.quorum) * 100)}%` }}
+                  />
+                </div>
+                <div className="flex justify-between pt-1 text-amber-700 dark:text-amber-300">
+                  <span>Still exists</span>
+                  <span>
+                    {vp.opposeCount} / {vp.quorum}
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-amber-500 transition-all"
+                    style={{ width: `${Math.min(100, (vp.opposeCount / vp.quorum) * 100)}%` }}
+                  />
+                </div>
+              </div>
+              {data?.isNear === false && (
+                <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                  <MapPin className="h-3.5 w-3.5 shrink-0" /> Move within 1 km of this issue to cast a verification vote.
+                </p>
+              )}
+            </Card>
+          )}
+
+          {contestedCountdown && (
+            <Card className="p-5">
+              <h2 className="mb-1 flex items-center gap-2 text-sm font-bold text-amber-700 dark:text-amber-300">
+                <Clock className="h-4 w-4" /> Reverse-consensus window
+              </h2>
+              <p className="text-xs text-gray-600 dark:text-gray-400">{contestedCountdown}</p>
+            </Card>
+          )}
+
           {open && (
             <Card className="p-5">
               <h2 className="mb-3 text-sm font-bold text-gray-900 dark:text-white">Take action</h2>
@@ -320,33 +415,49 @@ export default function IssueDetail() {
                       full
                       variant="success"
                       icon={CheckCircle2}
+                      disabled={hasVotedConfirm || liveCoords.lat == null || data?.isNear === false}
                       onClick={() => setActionModal('CONFIRM_FIXED')}
                     >
-                      Confirm it's fixed
+                      {hasVotedConfirm ? 'Already confirmed fixed' : "Confirm it's fixed"}
                     </Button>
                     <Button
                       full
                       variant="outline"
                       icon={RotateCcw}
+                      disabled={hasVotedOppose || liveCoords.lat == null || data?.isNear === false}
                       onClick={() => setActionModal('STILL_EXISTS')}
                     >
-                      Still exists
+                      {hasVotedOppose ? 'Already reported still exists' : 'Still exists'}
                     </Button>
+                    {liveCoords.lat == null && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Enable live GPS to verify on the ground.
+                      </p>
+                    )}
                   </>
-                ) : !p.canAppeal && (
-                  <>
-                    <Button full variant="secondary" icon={Heart} onClick={toggleLike} loading={busy}>
-                      {data?.hasLiked ? 'Unlike' : 'Like'} ({formatCount(data?.likes_count)})
-                    </Button>
-                    <Button full variant="ghost" icon={Flag} onClick={() => submitAction('FLAG_SPAM')} loading={busy}>
-                      Flag as spam
-                    </Button>
-                  </>
+                ) : (
+                  !p.canAppeal && (
+                    <>
+                      <Button full variant="secondary" icon={Heart} onClick={toggleLike} loading={busy}>
+                        {data?.hasLiked ? 'Unlike' : 'Like'} ({formatCount(data?.likes_count)})
+                      </Button>
+                      <Button
+                        full
+                        variant="ghost"
+                        icon={Flag}
+                        disabled={hasFlaggedSpam}
+                        onClick={() => submitAction('FLAG_SPAM')}
+                        loading={busy}
+                      >
+                        {hasFlaggedSpam ? 'Flagged as spam' : 'Flag as spam'}
+                      </Button>
+                    </>
+                  )
                 )}
 
                 {p.canAppeal && (
                   <Button full icon={AlertTriangle} onClick={() => setAppealOpen(true)}>
-                    Appeal with a fresh photo
+                    Appeal with fresh photos
                   </Button>
                 )}
               </div>
@@ -421,22 +532,24 @@ export default function IssueDetail() {
       </Modal>
 
       {/* Appeal modal */}
-      <Modal open={appealOpen} onClose={() => setAppealOpen(false)} title="Appeal with fresh photo">
+      <Modal open={appealOpen} onClose={() => setAppealOpen(false)} title="Appeal with fresh photos">
         <div className="space-y-4">
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            An authority marked this issue as “not found”. Upload a fresh photo proving it still
-            exists to return it to the active queue.
+            An authority marked this issue as “not found”. Upload 2–3 fresh photos proving it still exists to return it
+            to the active queue.
           </p>
           <EvidenceCapture
             value={appealEvidence.files}
             location={appealEvidence.location}
             liveLocation={liveCoords}
             source={appealEvidence.source}
-            onChange={(next) => setAppealEvidence((current) => ({
-              files: next.files,
-              location: next.location === undefined ? current.location : next.location,
-              source: next.source === undefined ? current.source : next.source,
-            }))}
+            onChange={(next) =>
+              setAppealEvidence((current) => ({
+                files: next.files,
+                location: next.location === undefined ? current.location : next.location,
+                source: next.source === undefined ? current.source : next.source,
+              }))
+            }
             label="Fresh local evidence"
           />
           {appealEvidence.source && appealCoords.lat != null && (
@@ -457,11 +570,23 @@ export default function IssueDetail() {
               </p>
             </div>
           )}
+          <Turnstile onToken={setAppealTurnstileToken} />
           <div className="flex gap-2">
             <Button variant="secondary" full onClick={() => setAppealOpen(false)}>
               Cancel
             </Button>
-            <Button full loading={busy} disabled={appealEvidence.files.length < 2 || !appealEvidence.source || appealCoords.lat == null || appealCoords.lng == null} onClick={submitAppeal}>
+            <Button
+              full
+              loading={busy}
+              disabled={
+                appealEvidence.files.length < 2 ||
+                !appealEvidence.source ||
+                appealCoords.lat == null ||
+                appealCoords.lng == null ||
+                !appealTurnstileToken
+              }
+              onClick={submitAppeal}
+            >
               Submit appeal
             </Button>
           </div>
@@ -494,8 +619,8 @@ export default function IssueDetail() {
       <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete this report?">
         <div className="space-y-4">
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            If others have joined this issue, only your report is withdrawn and the pin stays for the
-            community. If you’re the only reporter, it is removed entirely.
+            If others have joined this issue, only your report is withdrawn and the pin stays for the community. If
+            you’re the only reporter, it is removed entirely.
           </p>
           <div className="flex gap-2">
             <Button variant="secondary" full onClick={() => setDeleteOpen(false)}>

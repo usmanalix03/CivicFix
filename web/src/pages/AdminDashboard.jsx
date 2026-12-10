@@ -2,6 +2,40 @@ import { useState, useEffect } from 'react';
 import { apiClient } from '../lib/axios';
 import { motion } from 'framer-motion';
 
+const containerVariants = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: { staggerChildren: 0.1 },
+  },
+};
+
+const itemVariants = {
+  hidden: { opacity: 0, y: 20, scale: 0.95 },
+  show: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', bounce: 0.4 } },
+};
+
+function StatCard({ label, value, highlight }) {
+  return (
+    <motion.div
+      variants={itemVariants}
+      whileHover={{ y: -4, scale: 1.02 }}
+      className="flex flex-col justify-between rounded-[32px] bg-white p-6 shadow-[0_2px_20px_rgb(0,0,0,0.04)] ring-1 ring-gray-100 transition-shadow hover:shadow-[0_12px_32px_rgb(0,0,0,0.08)] sm:p-8 dark:bg-slate-800/80 dark:ring-white/5 dark:hover:shadow-[0_12px_32px_rgb(0,0,0,0.2)]"
+    >
+      <span className="text-xs font-bold tracking-wider text-gray-500 uppercase dark:text-gray-400">
+        {label}
+      </span>
+      <span
+        className={`mt-4 text-4xl font-extrabold tracking-tight sm:text-5xl ${
+          highlight ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-white'
+        }`}
+      >
+        {value || 0}
+      </span>
+    </motion.div>
+  );
+}
+
 export default function AdminDashboard() {
     const [data, setData] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -12,7 +46,7 @@ export default function AdminDashboard() {
             try {
                 const response = await apiClient.get('/admin/stats');
                 setData(response.data);
-            } catch (err) {
+            } catch {
                 setError('Failed to load dashboard statistics.');
             } finally {
                 setIsLoading(false);
@@ -41,36 +75,6 @@ export default function AdminDashboard() {
 
     const stats = data?.stats || {};
     const byCategory = data?.byCategory || [];
-
-    // Framer Motion staggered animation variants
-    const containerVariants = {
-        hidden: { opacity: 0 },
-        show: {
-            opacity: 1,
-            transition: { staggerChildren: 0.1 }
-        }
-    };
-
-    const itemVariants = {
-        hidden: { opacity: 0, y: 20, scale: 0.95 },
-        show: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', bounce: 0.4 } }
-    };
-
-    // Reusable card component with Apple-style bounce on hover
-    const StatCard = ({ label, value, highlight }) => (
-        <motion.div
-            variants={itemVariants}
-            whileHover={{ y: -4, scale: 1.02 }}
-            className="flex flex-col justify-between rounded-[32px] bg-white p-6 sm:p-8 shadow-[0_2px_20px_rgb(0,0,0,0.04)] ring-1 ring-gray-100 transition-shadow hover:shadow-[0_12px_32px_rgb(0,0,0,0.08)] dark:bg-slate-800/80 dark:ring-white/5 dark:hover:shadow-[0_12px_32px_rgb(0,0,0,0.2)]"
-        >
-            <span className="text-xs font-bold tracking-wider text-gray-500 uppercase dark:text-gray-400">
-                {label}
-            </span>
-            <span className={`mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight ${highlight ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-white'}`}>
-                {value || 0}
-            </span>
-        </motion.div>
-    );
 
     return (
         <motion.div

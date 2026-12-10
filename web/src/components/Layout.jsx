@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   ListChecks,
   LogOut,
+  Shield,
 } from 'lucide-react';
 import { ROLE_LABELS } from '../lib/constants';
 
@@ -26,6 +27,12 @@ const NAV = {
     { to: '/admin/queue', label: 'Queue', icon: ListChecks },
     { to: '/admin/settings', label: 'Settings', icon: Settings },
   ],
+  SUPER_ADMIN: [
+    { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/admin/queue', label: 'Queue', icon: ListChecks },
+    { to: '/admin/governance', label: 'Governance', icon: Shield },
+    { to: '/admin/settings', label: 'Settings', icon: Settings },
+  ],
 };
 
 export default function Layout() {
@@ -33,7 +40,12 @@ export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const nav = user?.role === 'USER' ? NAV.USER : NAV.AUTHORITY;
+  const nav =
+    user?.role === 'USER'
+      ? NAV.USER
+      : user?.role === 'SUPER_ADMIN'
+        ? NAV.SUPER_ADMIN
+        : NAV.AUTHORITY;
   const roleLabel = ROLE_LABELS[user?.role] || 'Member';
 
   const handleLogout = () => {

@@ -4,20 +4,29 @@ import { logger } from '../config/logger.js';
 import { notifyIssueParticipants, notifyRegionAdmins } from './notification.service.js';
 import { sendSuperAdminNotification } from './email.service.js';
 
+const ESCALATION_LOCK_KEY = 84729101;
+const MAINTENANCE_LOCK_KEY = 84729102;
+
 /**
  * The automated DAG escalation engine.
  *
- * 1. CONTESTED nodes whose 48h reverse-consensus window expired (no appeal) → ARCHIVED.
- * 2. ACTIVE nodes ignored by authorities beyond the threshold → escalation_count++,
+ * 1. CONTESTED nodes whose 48h reverse-consensus window expired (no appeal) -> ARCHIVED.
+ * 2. ACTIVE nodes ignored by authorities beyond the threshold -> escalation_count++,
  *    priority boost, and notifications to governing admins.
- * 3. Expired OTP rows are purged.
  *
- * Runs on a timer inside the API process; safe to re-run (idempotent).
+ * Guarded by a PostgreSQL transaction-level advisory lock so horizontally
+ * scaled API instances never execute overlapping passes.
  */
 export async function runEscalationJob() {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+
+    const lockRes = await client.query('SELECT pg_try_advisory_xact_lock($1) AS acquired', [ESCALATION_LOCK_KEY]);
+    if (!lockRes.rows[0]?.acquired) {
+      await client.query('ROLLBACK');
+      return;
+    }
 
     // --- Reverse consensus timer (authority "Issue Not Found" invalidation) ---
     const contested = await client.query(
@@ -64,7 +73,7 @@ export async function runEscalationJob() {
         'ISSUE_ESCALATED',
         `Escalation #${level} — ${row.title}`,
         `This issue has ${row.density_score} citizen report(s) and no authority action yet. It has been auto-escalated by the accountability engine.`,
-        `/admin/issues/${row.id}`,
+        `/admin/issue/${row.id}`,
       );
     }
 
@@ -92,12 +101,21 @@ export async function runEscalationJob() {
   }
 }
 
-/** Also purges expired OTPs on the same cadence. */
+/** Also purges expired OTPs on the same cadence under an advisory lock. */
 export async function runMaintenanceJob() {
+  const client = await pool.connect();
   try {
-    await pool.query(`DELETE FROM otp_codes WHERE expires_at < NOW() - INTERVAL '1 hour'`);
+    const lockRes = await client.query('SELECT pg_try_advisory_lock($1) AS acquired', [MAINTENANCE_LOCK_KEY]);
+    if (!lockRes.rows[0]?.acquired) return;
+    try {
+      await client.query(`DELETE FROM otp_codes WHERE expires_at < NOW() - INTERVAL '1 hour'`);
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [MAINTENANCE_LOCK_KEY]).catch(() => {});
+    }
   } catch (err) {
     logger.error('Maintenance job failed:', err.message);
+  } finally {
+    client.release();
   }
 }
 

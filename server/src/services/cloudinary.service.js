@@ -14,6 +14,16 @@ export const uploadImageBuffer = (buffer, folder = 'civicfix_reports') =>
     streamifier.createReadStream(buffer).pipe(stream);
   });
 
-/** Best-effort removal of a previously uploaded asset (used for rollback). */
+/**
+ * Extracts the Cloudinary public_id from a secure_url so stored assets
+ * can be deleted when a report is hard-deleted.
+ */
+export const extractPublicIdFromUrl = (url) => {
+  if (!url || typeof url !== 'string' || !url.includes('res.cloudinary.com/')) return null;
+  const match = url.match(/\/upload\/(?:v\d+\/)?(.+?)(?:\.[a-z0-9]+)?(?:\?.*)?$/i);
+  return match?.[1] || null;
+};
+
+/** Best-effort removal of a previously uploaded asset (used for rollback and hard-delete). */
 export const destroyImage = (publicId) =>
   publicId ? cloudinary.uploader.destroy(publicId).catch(() => null) : Promise.resolve(null);

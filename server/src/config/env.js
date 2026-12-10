@@ -9,7 +9,6 @@ const required = [
   'GEMINI_API_KEY',
   'TURNSTILE_SECRET_KEY',
   'SYSTEM_EMAIL',
-  'SYSTEM_EMAIL_PASSWORD',
   'SUPER_ADMIN_EMAIL',
 ];
 
@@ -68,9 +67,12 @@ export const env = {
   turnstileDevBypass: bool(process.env.TURNSTILE_DEV_BYPASS, false),
 
   systemEmail: process.env.SYSTEM_EMAIL,
-  systemEmailPassword: process.env.SYSTEM_EMAIL_PASSWORD,
+  systemEmailPassword: process.env.SYSTEM_EMAIL_PASSWORD || '',
+  brevoApiKey: process.env.BREVO_API_KEY || '',
   emailFromName: process.env.EMAIL_FROM_NAME || 'CivicFix',
   emailEnabled: bool(process.env.EMAIL_ENABLED, true),
+  emailBroadcastBatchSize: int(process.env.EMAIL_BROADCAST_BATCH_SIZE, 10),
+  verificationRadiusMeters: int(process.env.VERIFICATION_RADIUS_METERS, 1000),
 
   superAdminEmail: process.env.SUPER_ADMIN_EMAIL,
 

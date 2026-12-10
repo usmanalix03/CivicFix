@@ -48,7 +48,10 @@ export default function AdminQueue() {
   }, [page, status, category, search]);
 
   useEffect(() => {
-    load();
+    const timer = setTimeout(() => {
+      load();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [load]);
 
   const onSearch = (e) => {

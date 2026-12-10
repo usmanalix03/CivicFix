@@ -4,9 +4,16 @@ import { Map, List, Plus, RefreshCw } from 'lucide-react';
 import { apiClient } from '../lib/axios';
 import MapView from '../components/MapView';
 import IssueCard from '../components/IssueCard';
-import { categoryMeta } from '../lib/constants';
+import { CATEGORIES, categoryMeta } from '../lib/constants';
 import { EmptyState, ErrorState } from '../components/ui/Feedback';
 import useGeolocation from '../lib/useGeolocation';
+
+const MAP_STATUS_OPTIONS = [
+  { value: '', label: 'All open' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'NEEDS_VERIFICATION', label: 'Needs verification' },
+  { value: 'CONTESTED', label: 'Contested' },
+];
 
 export default function CitizenMap() {
   const navigate = useNavigate();
@@ -15,44 +22,56 @@ export default function CitizenMap() {
   const [error, setError] = useState(null);
   const [mobileView, setMobileView] = useState('map');
   const [fitReady, setFitReady] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const lastBoundsRef = useRef(null);
   const skipNextMove = useRef(false);
   const firstLoad = useRef(false);
   const { coords: liveCoords } = useGeolocation({ watch: true });
 
-  const load = useCallback(async (bounds) => {
-    setLoading(true);
-    try {
-      const params = { limit: 200 };
-      if (bounds) {
-        params.south_lat = bounds.south;
-        params.west_lng = bounds.west;
-        params.north_lat = bounds.north;
-        params.east_lng = bounds.east;
-      }
-      const res = await apiClient.get('/reports', { params });
-      const list = res.data?.items || [];
-      setItems(list);
-      setError(null);
-      if (!firstLoad.current) {
-        firstLoad.current = true;
-        if (list.length > 0) {
-          skipNextMove.current = true;
-          setFitReady(true);
+  const load = useCallback(
+    async (bounds = lastBoundsRef.current) => {
+      setLoading(true);
+      try {
+        const params = { limit: 200 };
+        if (statusFilter) params.status = statusFilter;
+        if (categoryFilter) params.category = categoryFilter;
+        if (bounds) {
+          params.south_lat = bounds.south;
+          params.west_lng = bounds.west;
+          params.north_lat = bounds.north;
+          params.east_lng = bounds.east;
         }
+        const res = await apiClient.get('/reports', { params });
+        const list = res.data?.items || [];
+        setItems(list);
+        setError(null);
+        if (!firstLoad.current) {
+          firstLoad.current = true;
+          if (list.length > 0) {
+            skipNextMove.current = true;
+            setFitReady(true);
+          }
+        }
+      } catch (e) {
+        setError(e.response?.data?.error || 'Failed to load issues.');
+      } finally {
+        setLoading(false);
       }
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to load issues.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [statusFilter, categoryFilter],
+  );
 
   useEffect(() => {
-    load();
+    const id = setTimeout(() => {
+      load();
+    }, 0);
+    return () => clearTimeout(id);
   }, [load]);
 
   const handleBounds = useCallback(
     (bounds) => {
+      lastBoundsRef.current = bounds;
       if (skipNextMove.current) {
         skipNextMove.current = false;
         return;
@@ -103,7 +122,10 @@ export default function CitizenMap() {
   return (
     <div className="flex flex-col gap-3 lg:h-[calc(100vh-6.5rem)] lg:flex-row">
       {/* Mobile toggle */}
-      <div className="flex rounded-full bg-gray-100 p-1 dark:bg-slate-800 lg:hidden">{toggle('map')}{toggle('list')}</div>
+      <div className="flex rounded-full bg-gray-100 p-1 dark:bg-slate-800 lg:hidden">
+        {toggle('map')}
+        {toggle('list')}
+      </div>
 
       {/* Map pane */}
       <div
@@ -111,11 +133,12 @@ export default function CitizenMap() {
           mobileView === 'map' ? 'block' : 'hidden'
         } lg:block`}
       >
-      <MapView
+        <MapView
           markers={markers}
           center={liveCoords.lat != null ? [liveCoords.lat, liveCoords.lng] : undefined}
           followCenter={liveCoords.lat != null}
           fitToMarkers={fitReady}
+          clusterMarkers
           onBoundsChange={handleBounds}
           className="h-[60vh] w-full lg:h-full"
         />
@@ -141,12 +164,43 @@ export default function CitizenMap() {
           mobileView === 'list' ? 'flex' : 'hidden'
         } lg:flex`}
       >
-        <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 dark:border-slate-700/60">
-          <div>
-            <h1 className="text-base font-bold text-gray-900 dark:text-white">Community issues</h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {loading ? 'Loading…' : `${items.length} in view`}
-            </p>
+        <div className="space-y-3 border-b border-gray-100 px-5 py-4 dark:border-slate-700/60">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-base font-bold text-gray-900 dark:text-white">Community issues</h1>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {loading ? 'Loading…' : `${items.length} in view`}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-xl border-0 bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-gray-200"
+            >
+              {MAP_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="rounded-xl border-0 bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-gray-200"
+            >
+              <option value="">All categories</option>
+              {CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.emoji} {c.value}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -162,7 +216,7 @@ export default function CitizenMap() {
           ) : items.length === 0 ? (
             <EmptyState
               title="No issues in this area"
-              description="Pan the map or tap Report to be the first to raise something."
+              description="Pan the map, adjust filters, or tap Report to be the first to raise something."
             />
           ) : (
             items.map((issue) => (

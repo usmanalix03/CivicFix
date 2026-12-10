@@ -18,7 +18,7 @@ import { decryptEmail } from './encryption.service.js';
  * account owner's email address (403 for all other recipients).
  */
 async function sendViaBrevo({ to, subject, html, text }) {
-  const apiKey = process.env.BREVO_API_KEY;
+  const apiKey = env.brevoApiKey;
   if (!apiKey) {
     logger.warn('[brevo] BREVO_API_KEY not set — email skipped.');
     return { mocked: true };
@@ -129,21 +129,31 @@ export const sendSuperAdminNotification = (subject, body) =>
 async function emailUsersByQuery(client, queryText, params, subject, body) {
   if (!env.emailEnabled) return;
   const { rows } = await client.query(queryText, params);
-  for (const row of rows) {
-    const email = decryptEmail(row.email_encrypted);
-    if (!email) continue;
-    await sendEmail({ to: email, subject, body }).catch((err) =>
-      logger.error(`Notification email failed: ${err.message}`),
+  const recipients = rows.map((row) => decryptEmail(row.email_encrypted)).filter(Boolean);
+  const batchSize = Math.max(1, env.emailBroadcastBatchSize || 10);
+
+  for (let i = 0; i < recipients.length; i += batchSize) {
+    const chunk = recipients.slice(i, i + batchSize);
+    await Promise.allSettled(
+      chunk.map((email) =>
+        sendEmail({ to: email, subject, body }).catch((err) =>
+          logger.error(`Notification email failed: ${err.message}`),
+        ),
+      ),
     );
   }
 }
 
-/** Email every citizen registered in a region (new reports, fix requests, etc.). */
+/** Email every opted-in citizen registered in a region (new reports, fix requests, etc.). */
 export const notifyRegionCitizens = (client, regionId, subject, body) =>
   emailUsersByQuery(
     client,
     `SELECT email_encrypted FROM users
-     WHERE region_id = $1 AND role = 'USER' AND email_encrypted IS NOT NULL`,
+     WHERE region_id = $1
+       AND role = 'USER'
+       AND status = 'ACTIVE'
+       AND email_notifications = true
+       AND email_encrypted IS NOT NULL`,
     [regionId],
     subject,
     body,
@@ -155,6 +165,7 @@ export const notifyRegionAuthorities = (client, regionId, subject, body) =>
     client,
     `SELECT email_encrypted FROM users
      WHERE role IN ('ADMIN', 'SUPER_ADMIN')
+       AND status = 'ACTIVE'
        AND (region_id = $1 OR role = 'SUPER_ADMIN')
        AND email_encrypted IS NOT NULL`,
     [regionId],

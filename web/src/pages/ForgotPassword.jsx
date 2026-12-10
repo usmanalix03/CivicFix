@@ -4,6 +4,7 @@ import { apiClient } from '../lib/axios';
 import AuthShell from '../components/AuthShell';
 import Button from '../components/ui/Button';
 import { Input } from '../components/ui/Field';
+import Turnstile from '../components/Turnstile';
 
 export default function ForgotPassword() {
   const navigate = useNavigate();
@@ -11,6 +12,7 @@ export default function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +21,7 @@ export default function ForgotPassword() {
     setError('');
     setLoading(true);
     try {
-      await apiClient.post('/auth/forgot-password/request-otp', { email });
+      await apiClient.post('/auth/forgot-password/request-otp', { email, turnstileToken });
       setStep(2);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to send reset code.');
@@ -72,7 +74,8 @@ export default function ForgotPassword() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="name@example.com"
           />
-          <Button type="submit" loading={loading} full size="lg">
+          <Turnstile onToken={setTurnstileToken} />
+          <Button type="submit" loading={loading} disabled={!turnstileToken} full size="lg">
             Send reset code
           </Button>
         </form>

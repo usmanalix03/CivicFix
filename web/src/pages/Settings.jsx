@@ -19,6 +19,7 @@ export default function Settings() {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
+  const [emailNotifications, setEmailNotifications] = useState(true);
 
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
@@ -39,6 +40,7 @@ export default function Settings() {
         setName(res.data.name || '');
         setAddress(res.data.address || '');
         setPhone(res.data.phone_number || '');
+        setEmailNotifications(res.data.email_notifications !== false);
       })
       .catch(() => setError('Failed to load your profile.'))
       .finally(() => setLoading(false));
@@ -66,6 +68,7 @@ export default function Settings() {
         name: name || undefined,
         address: address || undefined,
         phoneNumber: phone || undefined,
+        emailNotifications,
       });
       setMsg('Profile updated.');
     } catch (err) {
@@ -157,6 +160,20 @@ export default function Settings() {
             onChange={(e) => setPhone(e.target.value)}
             placeholder="+91 98765 43210"
           />
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-gray-50 px-4 py-3 text-sm dark:bg-slate-800/60">
+            <div>
+              <p className="font-semibold text-gray-800 dark:text-gray-200">Region email alerts</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Receive emails when local issues are reported, fixed, or resolved.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={emailNotifications}
+              onChange={(e) => setEmailNotifications(e.target.checked)}
+              className="h-4 w-4 rounded accent-blue-600"
+            />
+          </label>
           <Button type="submit" loading={busy}>
             Save profile
           </Button>

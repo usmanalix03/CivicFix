@@ -25,14 +25,13 @@ export function NotificationProvider({ children }) {
   }, [user]);
 
   useEffect(() => {
-    if (!user) {
-      setUnread(0);
-      setItems([]);
-      return undefined;
-    }
-    refresh();
+    if (!user) return undefined;
+    const init = setTimeout(refresh, 0);
     const id = setInterval(refresh, 30000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(init);
+      clearInterval(id);
+    };
   }, [user, refresh]);
 
   const markRead = useCallback(async (id) => {
@@ -66,11 +65,21 @@ export function NotificationProvider({ children }) {
 
   return (
     <NotificationContext.Provider
-      value={{ unread, items, open, setOpen, refresh, markRead, markAllRead, removeNotification }}
+      value={{
+        unread: user ? unread : 0,
+        items: user ? items : [],
+        open,
+        setOpen,
+        refresh,
+        markRead,
+        markAllRead,
+        removeNotification,
+      }}
     >
       {children}
     </NotificationContext.Provider>
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useNotifications = () => useContext(NotificationContext);

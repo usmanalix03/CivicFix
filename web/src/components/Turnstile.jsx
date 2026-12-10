@@ -11,9 +11,12 @@ import { TURNSTILE_SITE_KEY, TURNSTILE_DEV_TOKEN } from '../lib/constants';
  */
 export default function Turnstile({ onToken, onExpire, onError }) {
   const cbRef = useRef({ onToken, onExpire, onError });
-  cbRef.current = { onToken, onExpire, onError };
   const containerRef = useRef(null);
   const widgetId = useRef(null);
+
+  useEffect(() => {
+    cbRef.current = { onToken, onExpire, onError };
+  }, [onToken, onExpire, onError]);
 
   useEffect(() => {
     if (!TURNSTILE_SITE_KEY) {

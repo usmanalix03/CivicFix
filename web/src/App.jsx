@@ -15,6 +15,7 @@ import AdminDashboard from './pages/AdminDashboard';
 import AdminQueue from './pages/AdminQueue';
 import AdminIssueReview from './pages/AdminIssueReview';
 import AdminSettings from './pages/AdminSettings';
+import SuperAdminPanel from './pages/SuperAdminPanel';
 import NotFound from './pages/NotFound';
 
 export default function App() {
@@ -47,6 +48,11 @@ export default function App() {
               <Route path="/admin/queue" element={<AdminQueue />} />
               <Route path="/admin/issue/:id" element={<AdminIssueReview />} />
               <Route path="/admin/settings" element={<AdminSettings />} />
+            </Route>
+
+            {/* Super Admin governance */}
+            <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>
+              <Route path="/admin/governance" element={<SuperAdminPanel />} />
             </Route>
           </Route>
 

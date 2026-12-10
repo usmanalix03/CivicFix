@@ -15,6 +15,8 @@ import { CategoryBadge, StatusBadge } from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Modal from '../components/ui/Modal';
+import ImagePicker from '../components/ImagePicker';
+import ProofGallery from '../components/ProofGallery';
 import { LoadingState, ErrorState } from '../components/ui/Feedback';
 import { formatCount, formatDateTime } from '../lib/format';
 
@@ -34,6 +36,7 @@ export default function AdminIssueReview() {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(null); // 'confirm_fix' | 'not_found'
+  const [repairPhoto, setRepairPhoto] = useState(null);
 
   const reload = useCallback(async () => {
     try {
@@ -48,11 +51,15 @@ export default function AdminIssueReview() {
   }, [id]);
 
   useEffect(() => {
-    reload();
+    const timer = setTimeout(() => {
+      reload();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [reload]);
 
   const image = data?.history?.find((h) => h.image_url)?.image_url;
   const canTakeAuthorityAction = data?.status === 'ACTIVE';
+  const vp = data?.verificationProgress;
 
   const runAction = async () => {
     setBusy(true);
@@ -63,10 +70,12 @@ export default function AdminIssueReview() {
       } else if (confirm === 'confirm_fix') {
         const fd = new FormData();
         fd.append('action', 'CONFIRM_FIXED');
+        if (repairPhoto) fd.append('image', repairPhoto);
         response = await apiClient.post(`/reports/${id}/action`, fd);
       }
       setData((current) => (current && response?.data?.status ? { ...current, status: response.data.status } : current));
       setConfirm(null);
+      setRepairPhoto(null);
       reload();
     } catch (e) {
       setError(e.response?.data?.error || 'Action failed.');
@@ -97,13 +106,18 @@ export default function AdminIssueReview() {
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <Card className="overflow-hidden">
-            {image && <img src={image} alt={data?.title} className="max-h-[420px] w-full object-cover" />}
+            <ProofGallery primaryUrl={image} proofImages={data?.proofImages} alt={data?.title} />
             <div className="p-5 sm:p-6">
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <CategoryBadge category={data?.category} />
                 <StatusBadge status={data?.status} />
+                {data?.ai_unverified && (
+                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30">
+                    Manual entry
+                  </span>
+                )}
               </div>
-              <h1 className="text-xl font-extrabold tracking-tight text-gray-900 dark:text-white sm:text-2xl">
+              <h1 className="text-xl font-extrabold tracking-tight text-gray-900 sm:text-2xl dark:text-white">
                 {data?.title}
               </h1>
               {data?.description && (
@@ -144,31 +158,64 @@ export default function AdminIssueReview() {
           <Card className="p-5 sm:p-6">
             <h2 className="mb-4 text-sm font-bold text-gray-900 dark:text-white">Evidence timeline</h2>
             <div className="space-y-4">
-              {data?.history?.map((h, i) => (
-                <div key={i} className="flex items-start gap-3">
-                  <div className="mt-0.5 flex h-2 w-2 shrink-0 rounded-full bg-blue-500" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-gray-800 dark:text-gray-200">
-                      {ACTION_LABELS[h.action_type] || h.action_type}
-                    </p>
-                    <p className="text-xs text-gray-400 dark:text-gray-500">{formatDateTime(h.created_at)}</p>
-                    {h.image_url && (
-                      <img
-                        src={h.image_url}
-                        alt=""
-                        loading="lazy"
-                        className="mt-2 h-24 w-24 rounded-xl object-cover ring-1 ring-gray-200 dark:ring-slate-700"
-                      />
-                    )}
+              {data?.history?.map((h, i) => {
+                const thumbs = Array.from(
+                  new Set([...(Array.isArray(h.proof_images) ? h.proof_images : []), h.image_url].filter(Boolean)),
+                );
+                return (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="mt-0.5 flex h-2 w-2 shrink-0 rounded-full bg-blue-500" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                        {ACTION_LABELS[h.action_type] || h.action_type}
+                      </p>
+                      <p className="text-xs text-gray-400 dark:text-gray-500">{formatDateTime(h.created_at)}</p>
+                      {thumbs.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {thumbs.map((url) => (
+                            <img
+                              key={url}
+                              src={url}
+                              alt=""
+                              loading="lazy"
+                              className="h-24 w-24 rounded-xl object-cover ring-1 ring-gray-200 dark:ring-slate-700"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </Card>
         </div>
 
         {/* Authority actions */}
         <div className="space-y-4">
+          {data?.status === 'NEEDS_VERIFICATION' && vp && (
+            <Card className="p-5">
+              <h2 className="mb-2 text-sm font-bold text-gray-900 dark:text-white">Verification progress</h2>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Cycle #{vp.verificationCycle} · Quorum {vp.quorum} ({vp.eligibleCitizens} citizens)
+              </p>
+              <div className="mt-3 space-y-1 text-xs font-semibold">
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                  <span>Confirmed fixed</span>
+                  <span>
+                    {vp.confirmCount} / {vp.quorum}
+                  </span>
+                </div>
+                <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                  <span>Still exists</span>
+                  <span>
+                    {vp.opposeCount} / {vp.quorum}
+                  </span>
+                </div>
+              </div>
+            </Card>
+          )}
+
           <Card className="p-5">
             <h2 className="mb-3 text-sm font-bold text-gray-900 dark:text-white">Authority actions</h2>
             {canTakeAuthorityAction ? (
@@ -180,7 +227,7 @@ export default function AdminIssueReview() {
                   loading={busy}
                   onClick={() => setConfirm('confirm_fix')}
                 >
-                  Confirm it's fixed
+                  Confirm it&apos;s fixed
                 </Button>
                 <Button
                   full
@@ -192,8 +239,7 @@ export default function AdminIssueReview() {
                   Mark as not found
                 </Button>
                 <p className="pt-1 text-xs text-gray-400 dark:text-gray-500">
-                  Confirming prompts citizens to verify. “Not found” opens a 48h reverse-consensus
-                  window.
+                  Confirming prompts citizens to verify. “Not found” opens a 48h reverse-consensus window.
                 </p>
               </div>
             ) : (
@@ -205,15 +251,32 @@ export default function AdminIssueReview() {
         </div>
       </div>
 
-      <Modal open={!!confirm} onClose={() => setConfirm(null)} title="Confirm action">
+      <Modal
+        open={!!confirm}
+        onClose={() => {
+          setConfirm(null);
+          setRepairPhoto(null);
+        }}
+        title="Confirm action"
+      >
         <div className="space-y-4">
           <p className="text-sm text-gray-600 dark:text-gray-400">
             {confirm === 'not_found'
-              ? 'Mark this issue as “not found” and start a 48-hour reverse-consensus window? The original reporter can appeal with a fresh photo.'
+              ? 'Mark this issue as “not found” and start a 48-hour reverse-consensus window? Citizens can appeal with fresh photos.'
               : 'Confirm that this issue has been fixed on the ground? Citizens will be notified to verify, and only their majority can close it.'}
           </p>
+          {confirm === 'confirm_fix' && (
+            <ImagePicker image={repairPhoto} onImage={setRepairPhoto} compact label="Post-repair photo (optional)" />
+          )}
           <div className="flex gap-2">
-            <Button variant="secondary" full onClick={() => setConfirm(null)}>
+            <Button
+              variant="secondary"
+              full
+              onClick={() => {
+                setConfirm(null);
+                setRepairPhoto(null);
+              }}
+            >
               Cancel
             </Button>
             <Button

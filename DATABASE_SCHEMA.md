@@ -36,6 +36,7 @@ Stores user accounts for citizens and administrators.
 * `name` (varchar)
 * `address` (text)
 * `phone_number` (varchar)
+* `email_notifications` (boolean) - Opt-in flag for region email broadcasts
 * `created_at` (timestamp)
 
 ### `issue_nodes`
@@ -56,6 +57,8 @@ The core table representing civic issues reported on the map.
 * `last_escalated_at` (timestamp)
 * `escalation_count` (integer)
 * `verification_started_at` (timestamp) - Tracks when the latest verification window opened
+* `verification_cycle` (integer) - Increments each time an issue enters `NEEDS_VERIFICATION`
+* `ai_unverified` (boolean) - True when created via manual fallback during AI downtime
 * `created_at` (timestamp)
 * `updated_at` (timestamp)
 
@@ -67,8 +70,9 @@ An immutable action log that acts as the source of truth for consensus and multi
 * `action_type` (user_action)
 * `image_url` (text) - Primary proof image
 * `proof_images` (text[]) - Array of additional proof images
+* `verification_cycle` (integer) - Verification cycle in which a vote was cast
 * `created_at` (timestamp)
-*(Note: A unique constraint ensures one action of each type per user per node to prevent Sybil attacks).*
+*(Note: Partial unique indexes enforce one `INITIAL_REPORT`/`FLAG_SPAM` per user per node, and one `CONFIRM_FIXED`/`STILL_EXISTS` per user per node per verification cycle).*
 
 ### `issue_comments`
 Stores discussion comments on issues.

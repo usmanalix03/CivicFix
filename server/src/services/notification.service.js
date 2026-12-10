@@ -22,7 +22,7 @@ export async function notifyIssueParticipants(client, nodeId, type, title, body,
     [nodeId, excludeUserId],
   );
   for (const row of rows) {
-    await createNotification(client, row.user_id, type, title, body, `/issues/${nodeId}`);
+    await createNotification(client, row.user_id, type, title, body, `/issue/${nodeId}`);
   }
 }
 

@@ -6,6 +6,13 @@ import { runMigrations } from './db/migrate.js';
 import { startScheduler, runEscalationJob } from './services/escalation.service.js';
 
 const bootstrap = async () => {
+  if (env.emailEnabled && !env.brevoApiKey) {
+    logger.warn('EMAIL_ENABLED=true but BREVO_API_KEY is not set — outbound emails will be skipped.');
+  }
+  if (env.isProduction && !env.emailEncryptionKey) {
+    logger.warn('EMAIL_ENCRYPTION_KEY is not set — falling back to JWT_SECRET for email encryption.');
+  }
+
   if (process.env.SKIP_MIGRATIONS === 'true') {
     logger.warn('SKIP_MIGRATIONS=true — database migrations skipped.');
   } else {

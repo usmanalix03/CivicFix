@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import AuthShell from '../components/AuthShell';
 import Button from '../components/ui/Button';
 import { Input } from '../components/ui/Field';
+import Turnstile from '../components/Turnstile';
 import useGeolocation from '../lib/useGeolocation';
 
 export default function AdminSignup() {
@@ -18,6 +19,7 @@ export default function AdminSignup() {
   const [password, setPassword] = useState('');
   const [otp1, setOtp1] = useState('');
   const [otp2, setOtp2] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +32,7 @@ export default function AdminSignup() {
     setError('');
     setLoading(true);
     try {
-      await apiClient.post('/auth/admin/request-otp', { email });
+      await apiClient.post('/auth/admin/request-otp', { email, turnstileToken });
       setStep(2);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to send authorization codes.');
@@ -120,7 +122,8 @@ export default function AdminSignup() {
             onChange={(e) => setPassword(e.target.value)}
             placeholder="At least 8 characters"
           />
-          <Button type="submit" loading={loading} disabled={coords.lat === null} full size="lg">
+          <Turnstile onToken={setTurnstileToken} />
+          <Button type="submit" loading={loading} disabled={coords.lat === null || !turnstileToken} full size="lg">
             Request authorization codes
           </Button>
         </form>

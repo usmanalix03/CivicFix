@@ -5,12 +5,15 @@ import { reverseGeocode } from './nominatim.service.js';
 
 /**
  * Provisions (or reuses) the LOCALITY region that contains a coordinate.
- * Uses the Nominatim polygon boundary when available; otherwise buffers the
- * point so the region always contains the reporter (keeps verifyJurisdiction correct).
- *
- * Race-safe upsert via the unique `regions.name` constraint.
+ * Checks existing PostGIS boundaries first so repeat signups in an already-mapped
+ * locality do not hammer Nominatim. Falls back to Nominatim polygon or point buffer.
  */
 export async function provisionRegion(client, lat, lng) {
+  const existingLocality = await getRegionByCoordinates(lat, lng, client, 'LOCALITY');
+  if (existingLocality) {
+    return { regionId: existingLocality.id, regionName: existingLocality.name };
+  }
+
   const { name, geojson } = await reverseGeocode(lat, lng);
   if (!name) {
     throw new HttpError(400, 'Could not determine a civic locality for these coordinates.');
@@ -48,18 +51,24 @@ export async function provisionRegion(client, lat, lng) {
 }
 
 /** Finds the most specific region (Locality > Ward > City) containing a point. */
-export async function getRegionByCoordinates(lat, lng) {
-  const { rows } = await query(
+export async function getRegionByCoordinates(lat, lng, db = null, regionType = null) {
+  const exec = db ? (text, params) => db.query(text, params) : query;
+  const params = [lng, lat];
+  const typeClause = regionType ? `AND type = $3` : '';
+  if (regionType) params.push(regionType);
+
+  const { rows } = await exec(
     `SELECT id, name, type, parent_region_id
      FROM regions
      WHERE ST_Covers(boundary, ST_SetSRID(ST_MakePoint($1, $2), 4326))
+       ${typeClause}
      ORDER BY CASE type
        WHEN 'LOCALITY' THEN 1
        WHEN 'WARD' THEN 2
        WHEN 'CITY' THEN 3
      END ASC
      LIMIT 1`,
-    [lng, lat],
+    params,
   );
   return rows[0] || null;
 }

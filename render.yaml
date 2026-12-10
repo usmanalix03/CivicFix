@@ -17,6 +17,8 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: EMAIL_ENCRYPTION_KEY
+        sync: false
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY
@@ -29,7 +31,7 @@ services:
         sync: false
       - key: SYSTEM_EMAIL
         sync: false
-      - key: SYSTEM_EMAIL_PASSWORD
+      - key: BREVO_API_KEY
         sync: false
       - key: SUPER_ADMIN_EMAIL
         sync: false

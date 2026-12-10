@@ -9,6 +9,7 @@ import { createOtp, verifyOtp } from '../services/otp.service.js';
 import { sendOtpEmail, sendEmail } from '../services/email.service.js';
 import { encryptEmail } from '../services/encryption.service.js';
 import { provisionRegion } from '../services/region.service.js';
+import { verifyTurnstile } from '../services/turnstile.service.js';
 import { asyncHandler, HttpError, isValidEmail, parseCoordinates } from '../utils/validators.js';
 import { escapeHTML, cleanText, normalizePhone } from '../utils/sanitize.js';
 import { env } from '../config/env.js';
@@ -47,8 +48,11 @@ const bindRegionFromCoordinates = async (lat, lng) => {
 // ---------------------------------------------------------------------------
 
 export const requestCitizenOtp = asyncHandler(async (req, res) => {
-  const { email } = req.body || {};
+  const { email, turnstileToken } = req.body || {};
   if (!isValidEmail(email)) throw new HttpError(400, 'A valid email address is required.');
+  if (!(await verifyTurnstile(turnstileToken))) {
+    throw new HttpError(403, 'Failed bot validation. Please retry.');
+  }
 
   const emailHash = hashEmail(email.trim());
   await assertNotRegistered(emailHash);
@@ -104,8 +108,11 @@ export const signupCitizen = asyncHandler(async (req, res) => {
 // ---------------------------------------------------------------------------
 
 export const requestAdminOtp = asyncHandler(async (req, res) => {
-  const { email } = req.body || {};
+  const { email, turnstileToken } = req.body || {};
   if (!isValidEmail(email)) throw new HttpError(400, 'A valid email address is required.');
+  if (!(await verifyTurnstile(turnstileToken))) {
+    throw new HttpError(403, 'Failed bot validation. Please retry.');
+  }
 
   const emailHash = hashEmail(email.trim());
   await assertNotRegistered(emailHash);
@@ -165,8 +172,11 @@ export const signupAdmin = asyncHandler(async (req, res) => {
 // ---------------------------------------------------------------------------
 
 export const login = asyncHandler(async (req, res) => {
-  const { email, password } = req.body || {};
+  const { email, password, turnstileToken } = req.body || {};
   if (!isValidEmail(email) || !password) throw new HttpError(400, 'Email and password are required.');
+  if (!(await verifyTurnstile(turnstileToken))) {
+    throw new HttpError(403, 'Failed bot validation. Please retry.');
+  }
 
   const emailHash = hashEmail(email.trim());
   const { rows } = await pool.query(
@@ -202,8 +212,11 @@ export const login = asyncHandler(async (req, res) => {
 // ---------------------------------------------------------------------------
 
 export const requestPasswordReset = asyncHandler(async (req, res) => {
-  const { email } = req.body || {};
+  const { email, turnstileToken } = req.body || {};
   if (!isValidEmail(email)) throw new HttpError(400, 'A valid email address is required.');
+  if (!(await verifyTurnstile(turnstileToken))) {
+    throw new HttpError(403, 'Failed bot validation. Please retry.');
+  }
 
   const emailHash = hashEmail(email.trim());
   const { rows } = await pool.query('SELECT 1 FROM users WHERE email_hash = $1', [emailHash]);
@@ -240,7 +253,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
 
 export const getDashboard = asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT u.id, u.name, u.address, u.phone_number, u.role, u.status, u.created_at,
+    `SELECT u.id, u.name, u.address, u.phone_number, u.role, u.status, u.email_notifications, u.created_at,
             r.name AS region_name, r.id AS region_id
      FROM users u LEFT JOIN regions r ON u.region_id = r.id
      WHERE u.id = $1`,
@@ -269,20 +282,25 @@ export const changePassword = asyncHandler(async (req, res) => {
 export const updateCitizenProfile = asyncHandler(async (req, res) => {
   if (req.user.role !== 'USER') throw new HttpError(403, 'Only citizens can use this route.');
 
-  const { name, address, phoneNumber } = req.body || {};
+  const { name, address, phoneNumber, emailNotifications } = req.body || {};
   const safeName = name ? cleanText(name, 100) : null;
   const safeAddress = address ? cleanText(address, 500) : null;
   const safePhone = phoneNumber ? normalizePhone(phoneNumber) : null;
+  const hasEmailPref = typeof emailNotifications === 'boolean';
 
-  if (!safeName && !safeAddress && !safePhone) {
-    throw new HttpError(400, 'At least one field (name, address, phoneNumber) is required.');
+  if (!safeName && !safeAddress && !safePhone && !hasEmailPref) {
+    throw new HttpError(400, 'At least one field (name, address, phoneNumber, emailNotifications) is required.');
   }
   if (phoneNumber && !safePhone) throw new HttpError(400, 'Invalid phone number format.');
 
   await pool.query(
-    `UPDATE users SET name = COALESCE($1, name), address = COALESCE($2, address), phone_number = COALESCE($3, phone_number)
-     WHERE id = $4`,
-    [safeName, safeAddress, safePhone, req.user.id],
+    `UPDATE users
+     SET name = COALESCE($1, name),
+         address = COALESCE($2, address),
+         phone_number = COALESCE($3, phone_number),
+         email_notifications = COALESCE($4, email_notifications)
+     WHERE id = $5`,
+    [safeName, safeAddress, safePhone, hasEmailPref ? emailNotifications : null, req.user.id],
   );
 
   res.status(200).json({ message: 'Profile updated successfully.' });

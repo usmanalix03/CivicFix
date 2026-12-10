@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import exifr from 'exifr';
 import { Camera, ImagePlus, X } from 'lucide-react';
 import Button from './ui/Button';
 
@@ -9,8 +10,8 @@ const validFile = (file) =>
   ['image/jpeg', 'image/png', 'image/webp'].includes(file?.type) && file.size <= MAX_BYTES;
 
 /**
- * Collects proof images. Gallery uploads use the editable map location, while
- * live-camera captures lock the location supplied by the device at capture time.
+ * Collects proof images. Gallery uploads use EXIF GPS when available (and remain
+ * editable on the map), while live-camera captures lock the device location.
  */
 export default function EvidenceCapture({
   value = [],
@@ -29,9 +30,10 @@ export default function EvidenceCapture({
   const [capturing, setCapturing] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [error, setError] = useState('');
+  const [exifHint, setExifHint] = useState('');
   const [previewUrls, setPreviewUrls] = useState(() => new Map());
 
-  const emit = (files, location, source) => onChange?.({ files, location, source });
+  const emit = (files, loc, src) => onChange?.({ files, location: loc, source: src });
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -74,7 +76,7 @@ export default function EvidenceCapture({
     setPreviewUrls(next);
   };
 
-  const addGallery = (selected) => {
+  const addGallery = async (selected) => {
     const additions = Array.from(selected || []);
     if (!additions.length) return;
     if (source && source !== 'UPLOAD') {
@@ -92,7 +94,24 @@ export default function EvidenceCapture({
     setError('');
     const files = [...value, ...additions].slice(0, 3);
     addPreviews(additions);
-    emit(files, location, 'UPLOAD');
+
+    let nextLocation = location;
+    if (!nextLocation) {
+      for (const file of additions) {
+        try {
+          const gps = await exifr.gps(file);
+          if (gps?.latitude != null && gps?.longitude != null) {
+            nextLocation = { lat: gps.latitude, lng: gps.longitude };
+            setExifHint('Pin initialized from photo EXIF GPS metadata.');
+            break;
+          }
+        } catch {
+          /* ignore unreadable EXIF */
+        }
+      }
+    }
+
+    emit(files, nextLocation, 'UPLOAD');
     if (galleryRef.current) galleryRef.current.value = '';
   };
 
@@ -103,7 +122,10 @@ export default function EvidenceCapture({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
       streamRef.current = stream;
       setCameraOpen(true);
     } catch {
@@ -123,17 +145,22 @@ export default function EvidenceCapture({
     context.drawImage(video, 0, 0);
 
     const saveCapture = (captureLocation) => {
-      canvas.toBlob((blob) => {
-        setCapturing(false);
-        if (!blob) return setCameraError('Could not create a photo from this camera frame. Please try again.');
-        if (blob.size > MAX_BYTES) {
-          return setCameraError('The captured photo is too large. Move closer to the issue and try again.');
-        }
-        const file = new File([blob], `civicfix-camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
-        addPreviews([file]);
-        emit([...value, file].slice(0, 3), location || captureLocation, 'CAMERA');
-        if (value.length + 1 >= 3) stopCamera();
-      }, 'image/jpeg', 0.82);
+      canvas.toBlob(
+        (blob) => {
+          setCapturing(false);
+          if (!blob) return setCameraError('Could not create a photo from this camera frame. Please try again.');
+          if (blob.size > MAX_BYTES) {
+            return setCameraError('The captured photo is too large. Move closer to the issue and try again.');
+          }
+          const file = new File([blob], `civicfix-camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+          addPreviews([file]);
+          setExifHint('');
+          emit([...value, file].slice(0, 3), location || captureLocation, 'CAMERA');
+          if (value.length + 1 >= 3) stopCamera();
+        },
+        'image/jpeg',
+        0.82,
+      );
     };
 
     setCameraError('');
@@ -160,6 +187,7 @@ export default function EvidenceCapture({
   const remove = (index) => {
     removePreview(value[index]);
     const files = value.filter((_, i) => i !== index);
+    if (!files.length) setExifHint('');
     emit(files, files.length ? location : null, files.length ? source : null);
   };
 
@@ -168,16 +196,84 @@ export default function EvidenceCapture({
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">{label}</p>
-          <p className="text-xs text-gray-500 dark:text-gray-400">At least {minImages} distinct photos. Uploaded photos use the adjustable map pin; live-camera photos lock to your current location.</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            At least {minImages} distinct photos. Uploaded photos use EXIF GPS or the adjustable map pin;
+            live-camera photos lock to your current location.
+          </p>
         </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${value.length >= minImages ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'}`}>{value.length}/{minImages} minimum</span>
+        <span
+          className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+            value.length >= minImages
+              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
+              : 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
+          }`}
+        >
+          {value.length}/{minImages} minimum
+        </span>
       </div>
 
-      {value.length > 0 && <div className="grid grid-cols-3 gap-2">{value.map((file, index) => <div key={`${file.name}-${file.lastModified}-${index}`} className="relative aspect-square overflow-hidden rounded-2xl bg-gray-100 dark:bg-slate-800">{previewUrls.get(file) && <img src={previewUrls.get(file)} alt={`Proof ${index + 1}`} className="h-full w-full object-cover" />}<button type="button" onClick={() => remove(index)} className="absolute right-1.5 top-1.5 rounded-full bg-black/60 p-1.5 text-white"><X className="h-3.5 w-3.5" /></button></div>)}</div>}
+      {value.length > 0 && (
+        <div className="grid grid-cols-3 gap-2">
+          {value.map((file, index) => (
+            <div
+              key={`${file.name}-${file.lastModified}-${index}`}
+              className="relative aspect-square overflow-hidden rounded-2xl bg-gray-100 dark:bg-slate-800"
+            >
+              {previewUrls.get(file) && (
+                <img src={previewUrls.get(file)} alt={`Proof ${index + 1}`} className="h-full w-full object-cover" />
+              )}
+              <button
+                type="button"
+                onClick={() => remove(index)}
+                className="absolute right-1.5 top-1.5 rounded-full bg-black/60 p-1.5 text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
-      {cameraOpen ? <div className="space-y-3 rounded-2xl bg-black p-3"><video ref={videoRef} autoPlay playsInline className="max-h-72 w-full rounded-xl object-cover" /><div className="flex gap-2"><Button type="button" full onClick={capture} icon={Camera} loading={capturing} disabled={capturing}>{capturing ? 'Saving photo…' : 'Capture photo'}</Button><Button type="button" variant="secondary" onClick={stopCamera} disabled={capturing}>Cancel</Button></div></div> : <div className="grid gap-2 sm:grid-cols-2"><Button type="button" variant="secondary" icon={Camera} onClick={openCamera} disabled={value.length >= 3}>Use live camera</Button><Button type="button" variant="outline" icon={ImagePlus} onClick={() => galleryRef.current?.click()} disabled={value.length >= 3}>Choose photos</Button></div>}
-      <input ref={galleryRef} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(e) => addGallery(e.target.files)} />
-      {(error || cameraError) && <p className="text-xs font-medium text-red-600 dark:text-red-400">{error || cameraError}</p>}
+      {cameraOpen ? (
+        <div className="space-y-3 rounded-2xl bg-black p-3">
+          <video ref={videoRef} autoPlay playsInline className="max-h-72 w-full rounded-xl object-cover" />
+          <div className="flex gap-2">
+            <Button type="button" full onClick={capture} icon={Camera} loading={capturing} disabled={capturing}>
+              {capturing ? 'Saving photo…' : 'Capture photo'}
+            </Button>
+            <Button type="button" variant="secondary" onClick={stopCamera} disabled={capturing}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Button type="button" variant="secondary" icon={Camera} onClick={openCamera} disabled={value.length >= 3}>
+            Use live camera
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            icon={ImagePlus}
+            onClick={() => galleryRef.current?.click()}
+            disabled={value.length >= 3}
+          >
+            Choose photos
+          </Button>
+        </div>
+      )}
+      <input
+        ref={galleryRef}
+        hidden
+        type="file"
+        multiple
+        accept="image/jpeg,image/png,image/webp"
+        onChange={(e) => addGallery(e.target.files)}
+      />
+      {exifHint && <p className="text-xs font-medium text-blue-600 dark:text-blue-400">{exifHint}</p>}
+      {(error || cameraError) && (
+        <p className="text-xs font-medium text-red-600 dark:text-red-400">{error || cameraError}</p>
+      )}
     </div>
   );
 }

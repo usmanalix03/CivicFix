@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 
+const HAS_GEO = typeof navigator !== 'undefined' && 'geolocation' in navigator;
+
 export default function useGeolocation({ watch = false } = {}) {
   const [coords, setCoords] = useState({ lat: null, lng: null });
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(() =>
+    HAS_GEO ? '' : 'Geolocation is not supported by your browser.',
+  );
+  const [loading, setLoading] = useState(HAS_GEO);
 
   useEffect(() => {
-    if (!('geolocation' in navigator)) {
-      setError('Geolocation is not supported by your browser.');
-      setLoading(false);
-      return undefined;
-    }
+    if (!HAS_GEO) return undefined;
 
     const onSuccess = (pos) => {
       setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
@@ -27,12 +27,7 @@ export default function useGeolocation({ watch = false } = {}) {
       return () => navigator.geolocation.clearWatch(watchId);
     }
 
-    navigator.geolocation.getCurrentPosition(
-      onSuccess,
-      onError,
-      options,
-    );
-
+    navigator.geolocation.getCurrentPosition(onSuccess, onError, options);
     return undefined;
   }, [watch]);
 
