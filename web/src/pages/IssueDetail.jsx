@@ -71,6 +71,7 @@ export default function IssueDetail() {
   const [appealOpen, setAppealOpen] = useState(false);
   const [appealEvidence, setAppealEvidence] = useState({ files: [], location: null, source: null });
   const [appealTurnstileToken, setAppealTurnstileToken] = useState('');
+  const [appealTurnstileReset, setAppealTurnstileReset] = useState(0);
   const [editOpen, setEditOpen] = useState(false);
   const [editDesc, setEditDesc] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -174,6 +175,7 @@ export default function IssueDetail() {
       reload();
     } catch (e) {
       setError(e.response?.data?.error || 'Appeal failed.');
+      setAppealTurnstileReset((k) => k + 1);
     } finally {
       setBusy(false);
     }
@@ -570,7 +572,7 @@ export default function IssueDetail() {
               </p>
             </div>
           )}
-          <Turnstile onToken={setAppealTurnstileToken} />
+          <Turnstile onToken={setAppealTurnstileToken} resetKey={appealTurnstileReset} />
           <div className="flex gap-2">
             <Button variant="secondary" full onClick={() => setAppealOpen(false)}>
               Cancel

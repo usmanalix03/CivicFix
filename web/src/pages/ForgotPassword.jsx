@@ -13,6 +13,7 @@ export default function ForgotPassword() {
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -25,6 +26,7 @@ export default function ForgotPassword() {
       setStep(2);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to send reset code.');
+      setTurnstileReset((k) => k + 1);
     } finally {
       setLoading(false);
     }
@@ -74,7 +76,7 @@ export default function ForgotPassword() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="name@example.com"
           />
-          <Turnstile onToken={setTurnstileToken} />
+          <Turnstile onToken={setTurnstileToken} resetKey={turnstileReset} />
           <Button type="submit" loading={loading} disabled={!turnstileToken} full size="lg">
             Send reset code
           </Button>

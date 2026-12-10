@@ -10,6 +10,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -32,6 +33,7 @@ export default function Login() {
       }
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to sign in. Please try again.');
+      setTurnstileReset((k) => k + 1);
     } finally {
       setIsLoading(false);
     }
@@ -97,7 +99,7 @@ export default function Login() {
             />
           </div>
 
-          <Turnstile onToken={setTurnstileToken} />
+          <Turnstile onToken={setTurnstileToken} resetKey={turnstileReset} />
 
           <motion.button
             whileHover={{ scale: 1.02 }}

@@ -17,6 +17,13 @@ import { decryptEmail } from './encryption.service.js';
  * Resend was replaced because its free tier only allows sending to the
  * account owner's email address (403 for all other recipients).
  */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRetryableBrevoError = (err) => {
+  const status = err.response?.status;
+  return !status || [429, 500, 502, 503, 504].includes(status);
+};
+
 async function sendViaBrevo({ to, subject, html, text }) {
   const apiKey = env.brevoApiKey;
   if (!apiKey) {
@@ -28,34 +35,50 @@ async function sendViaBrevo({ to, subject, html, text }) {
     logger.warn('[brevo] SYSTEM_EMAIL not set — email skipped.');
     return { mocked: true };
   }
-  try {
-    const { data } = await axios.post(
-      'https://api.brevo.com/v3/smtp/email',
-      {
-        sender: { name: env.emailFromName, email: senderEmail },
-        to: [{ email: to }],
-        subject,
-        htmlContent: html,
-        textContent: text,
-      },
-      {
-        headers: {
-          'api-key': apiKey,
-          'Content-Type': 'application/json',
+
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const { data } = await axios.post(
+        'https://api.brevo.com/v3/smtp/email',
+        {
+          sender: { name: env.emailFromName, email: senderEmail },
+          to: [{ email: to }],
+          subject,
+          htmlContent: html,
+          textContent: text,
         },
-        timeout: 15_000,
-      },
-    );
-    return data;
-  } catch (err) {
-    const status = err.response?.status;
-    const message = err.response?.data?.message || err.message;
-    logger.error(`[brevo] Delivery failed (HTTP ${status ?? 'N/A'}): ${message}`);
-    throw Object.assign(new Error('Email delivery failed. Please try again later.'), {
-      status: 502,
-      isOperational: true,
-    });
+        {
+          headers: {
+            'api-key': apiKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'User-Agent': 'CivicFix/2.0',
+          },
+          timeout: 15_000,
+        },
+      );
+      return data;
+    } catch (err) {
+      lastErr = err;
+      const status = err.response?.status;
+      const detail = err.response?.data ? JSON.stringify(err.response.data) : err.message;
+      logger.warn(`[brevo] Attempt ${attempt + 1}/3 failed (HTTP ${status ?? 'N/A'}): ${detail}`);
+      if (attempt < 2 && isRetryableBrevoError(err)) {
+        await sleep(800 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
   }
+
+  const status = lastErr?.response?.status;
+  const detail = lastErr?.response?.data ? JSON.stringify(lastErr.response.data) : lastErr?.message;
+  logger.error(`[brevo] Delivery failed (HTTP ${status ?? 'N/A'}): ${detail}`);
+  throw Object.assign(new Error('Email delivery failed. Please try again later.'), {
+    status: 502,
+    isOperational: true,
+  });
 }
 
 

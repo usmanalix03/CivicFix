@@ -15,6 +15,7 @@ export default function Signup() {
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -36,6 +37,7 @@ export default function Signup() {
       setStep(2);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to send verification code.');
+      setTurnstileReset((k) => k + 1);
     } finally {
       setIsLoading(false);
     }
@@ -151,7 +153,7 @@ export default function Signup() {
               />
             </div>
 
-            <Turnstile onToken={setTurnstileToken} />
+            <Turnstile onToken={setTurnstileToken} resetKey={turnstileReset} />
 
             <motion.button
               whileHover={{ scale: 1.02 }}

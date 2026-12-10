@@ -2,14 +2,15 @@ import { useEffect, useRef } from 'react';
 import { TURNSTILE_SITE_KEY, TURNSTILE_DEV_TOKEN } from '../lib/constants';
 
 /**
- * Cloudflare Turnstile (invisible bot protection).
+ * Cloudflare Turnstile (invisible/managed bot protection).
  *
  * - When a site key is configured (VITE_TURNSTILE_SITE_KEY), it renders the real
- *   widget and emits the token via onToken.
- * - In development (no site key), it immediately emits the dev token that the
- *   backend accepts only when TURNSTILE_DEV_BYPASS=true.
+ *   widget, emits the token via onToken, and resets whenever resetKey increments
+ *   or the token expires (since Turnstile tokens are single-use).
+ * - In development (no site key), it emits the dev token accepted only when
+ *   TURNSTILE_DEV_BYPASS=true.
  */
-export default function Turnstile({ onToken, onExpire, onError }) {
+export default function Turnstile({ onToken, onExpire, onError, resetKey = 0 }) {
   const cbRef = useRef({ onToken, onExpire, onError });
   const containerRef = useRef(null);
   const widgetId = useRef(null);
@@ -30,8 +31,17 @@ export default function Turnstile({ onToken, onExpire, onError }) {
       widgetId.current = window.turnstile.render(containerRef.current, {
         sitekey: TURNSTILE_SITE_KEY,
         callback: (token) => cbRef.current.onToken?.(token),
-        'expired-callback': () => cbRef.current.onExpire?.(),
-        'error-callback': () => cbRef.current.onError?.(),
+        'expired-callback': () => {
+          cbRef.current.onToken?.('');
+          cbRef.current.onExpire?.();
+          if (widgetId.current != null && window.turnstile) {
+            window.turnstile.reset(widgetId.current);
+          }
+        },
+        'error-callback': () => {
+          cbRef.current.onToken?.('');
+          cbRef.current.onError?.();
+        },
       });
     };
 
@@ -59,6 +69,18 @@ export default function Turnstile({ onToken, onExpire, onError }) {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (resetKey <= 0) return;
+    if (!TURNSTILE_SITE_KEY) {
+      cbRef.current.onToken?.(TURNSTILE_DEV_TOKEN);
+      return;
+    }
+    cbRef.current.onToken?.('');
+    if (widgetId.current != null && window.turnstile) {
+      window.turnstile.reset(widgetId.current);
+    }
+  }, [resetKey]);
 
   return <div ref={containerRef} className={TURNSTILE_SITE_KEY ? '' : 'hidden'} />;
 }

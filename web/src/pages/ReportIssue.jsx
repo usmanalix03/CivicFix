@@ -22,6 +22,7 @@ export default function ReportIssue() {
 
   const [evidence, setEvidence] = useState({ files: [], location: null, source: null });
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [needsManual, setNeedsManual] = useState(false);
   const [category, setCategory] = useState('');
   const [title, setTitle] = useState('');
@@ -73,6 +74,7 @@ export default function ReportIssue() {
       } else {
         setError(err.response?.data?.error || 'Failed to submit your report.');
       }
+      setTurnstileReset((k) => k + 1);
     } finally {
       setLoading(false);
     }
@@ -209,7 +211,7 @@ export default function ReportIssue() {
             <p className="text-xs text-blue-600 dark:text-blue-400">Tap the map to move the report pin.</p>
           )}
 
-          <Turnstile onToken={setTurnstileToken} />
+          <Turnstile onToken={setTurnstileToken} resetKey={turnstileReset} />
 
           <Button
             type="submit"

@@ -1,7 +1,10 @@
 import './setup-env.js';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import axios from 'axios';
 
+import { env } from '../src/config/env.js';
+import { sendEmail } from '../src/services/email.service.js';
 import { encryptEmail, decryptEmail } from '../src/services/encryption.service.js';
 import {
   hashEmail,
@@ -94,5 +97,40 @@ describe('Spatial, Cloudinary & Validators', () => {
     assert.equal(hasValidImageSignature(jpeg), true);
     assert.equal(hasValidImageSignature(png), true);
     assert.equal(hasValidImageSignature(fake), false);
+  });
+});
+
+describe('Brevo email delivery retries', () => {
+  it('retries transient HTTP 503 responses and succeeds when Brevo recovers', async () => {
+    const prevEnabled = env.emailEnabled;
+    const prevKey = env.brevoApiKey;
+    env.emailEnabled = true;
+    env.brevoApiKey = 'test-brevo-key';
+
+    let calls = 0;
+    const restore = mock.method(axios, 'post', async () => {
+      calls += 1;
+      if (calls === 1) {
+        const err = new Error('Service Unavailable');
+        err.response = { status: 503, data: { message: 'temporary outage' } };
+        throw err;
+      }
+      return { data: { messageId: 'ok-123' } };
+    });
+
+    try {
+      const res = await sendEmail({
+        to: 'citizen@example.com',
+        subject: 'OTP',
+        body: 'Code',
+        code: '123456',
+      });
+      assert.equal(calls, 2);
+      assert.deepEqual(res, { messageId: 'ok-123' });
+    } finally {
+      restore.mock.restore();
+      env.emailEnabled = prevEnabled;
+      env.brevoApiKey = prevKey;
+    }
   });
 });
